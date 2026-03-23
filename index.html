@@ -1,0 +1,212 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Crypto Live Dashboard Ultimate</title>
+<style>
+  :root {
+    --bg-color: #0b0f1a;
+    --card-bg: #161b22;
+    --text-main: #ffffff;
+    --accent: #38bdf8;
+    --up-color: #4ade80;
+    --down-color: #f87171;
+    --border: #30363d;
+  }
+
+  body { 
+    background: var(--bg-color); 
+    color: var(--text-main); 
+    font-family: 'Segoe UI', Tahoma, sans-serif; 
+    margin: 0; 
+    padding: 20px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    min-height: 100vh;
+  }
+
+  h1 { margin-bottom: 40px; font-weight: 600; font-size: 24px; color: var(--accent); }
+
+  .container { 
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+    gap: 20px; 
+    width: 100%;
+    max-width: 1000px;
+  }
+
+  .card { 
+    background: var(--card-bg); 
+    padding: 24px; 
+    border-radius: 20px; 
+    border: 1px solid var(--border); 
+    transition: all 0.3s cubic-bezier(0.4, 0, 0.2, 1);
+    box-shadow: 0 4px 20px rgba(0, 0, 0, 0.4);
+    text-align: right;
+  }
+
+  .card:hover { transform: translateY(-8px); border-color: var(--accent); box-shadow: 0 8px 30px rgba(56, 189, 248, 0.1); }
+
+  .symbol { font-size: 13px; color: #8b949e; font-weight: bold; letter-spacing: 0.5px; }
+
+  .price { 
+    font-size: 32px; 
+    font-weight: 800; 
+    margin: 10px 0;
+    color: var(--text-main); 
+    font-variant-numeric: tabular-nums;
+  }
+
+  .chart-container { height: 60px; width: 100%; margin-top: 15px; }
+  canvas { width: 100% !important; height: 100% !important; }
+
+  /* تأثيرات الوميض */
+  .up { color: var(--up-color) !important; text-shadow: 0 0 10px rgba(74, 222, 128, 0.3); }
+  .down { color: var(--down-color) !important; text-shadow: 0 0 10px rgba(248, 113, 113, 0.3); }
+
+  #footer { 
+    margin-top: auto; 
+    padding: 40px 0;
+    font-size: 13px; 
+    color: #484f58;
+    display: flex;
+    align-items: center;
+    gap: 20px;
+  }
+
+  .status-dot {
+    width: 10px; height: 10px; background: var(--up-color);
+    border-radius: 50%; display: inline-block;
+    animation: pulse 2s infinite;
+  }
+
+  @keyframes pulse {
+    0% { box-shadow: 0 0 0 0 rgba(74, 222, 128, 0.7); }
+    70% { box-shadow: 0 0 0 10px rgba(74, 222, 128, 0); }
+    100% { box-shadow: 0 0 0 0 rgba(74, 222, 128, 0); }
+  }
+</style>
+</head>
+<body>
+
+<h1>لوحة التداول اللحظية</h1>
+
+<div class="container">
+  <div class="card">
+    <span class="symbol">BITCOIN / USDT</span>
+    <div id="price-BTCUSDT" class="price">...</div>
+    <div class="chart-container"><canvas id="chart-BTCUSDT"></canvas></div>
+  </div>
+
+  <div class="card">
+    <span class="symbol">ETHEREUM / USDT</span>
+    <div id="price-ETHUSDT" class="price">...</div>
+    <div class="chart-container"><canvas id="chart-ETHUSDT"></canvas></div>
+  </div>
+
+  <div class="card">
+    <span class="symbol">BNB COIN / USDT</span>
+    <div id="price-BNBUSDT" class="price">...</div>
+    <div class="chart-container"><canvas id="chart-BNBUSDT"></canvas></div>
+  </div>
+</div>
+
+<div id="footer">
+  <div><span class="status-dot"></span> اتصال آمن بالخادم</div>
+  <div id="time">جاري المزامنة...</div>
+</div>
+
+<script>
+const CONFIG = {
+  symbols: ["BTCUSDT", "ETHUSDT", "BNBUSDT"],
+  maxHistory: 50, // نقاط أكثر لرسم أنعم
+  wsUrl: "wss://stream.binance.com:9443/stream?streams="
+};
+
+const state = {};
+
+CONFIG.symbols.forEach(s => {
+  const canvas = document.getElementById(`chart-${s}`);
+  // ضبط دقة الكانفاس لتجنب الضبابية
+  canvas.width = canvas.offsetWidth * window.devicePixelRatio;
+  canvas.height = canvas.offsetHeight * window.devicePixelRatio;
+  
+  state[s] = {
+    el: document.getElementById(`price-${s}`),
+    ctx: canvas.getContext('2d'),
+    history: [],
+    lastPrice: 0,
+    lastUpdate: 0
+  };
+  state[s].ctx.scale(window.devicePixelRatio, window.devicePixelRatio);
+});
+
+function drawSparkline(symbol) {
+  const s = state[symbol];
+  const { ctx, history } = s;
+  if (history.length < 2) return;
+
+  const w = ctx.canvas.width / window.devicePixelRatio;
+  const h = ctx.canvas.height / window.devicePixelRatio;
+  const min = Math.min(...history);
+  const max = Math.max(...history);
+  const range = (max - min) || 1;
+
+  ctx.clearRect(0, 0, w, h);
+  ctx.beginPath();
+  ctx.strokeStyle = history[history.length - 1] >= history[0] ? '#4ade80' : '#f87171';
+  ctx.lineWidth = 2.5;
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+
+  history.forEach((p, i) => {
+    const x = (i / (CONFIG.maxHistory - 1)) * w;
+    const y = h - ((p - min) / range) * (h * 0.7) - (h * 0.15);
+    if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+  });
+  ctx.stroke();
+}
+
+function initConnection() {
+  const streams = CONFIG.symbols.map(s => s.toLowerCase() + "@ticker").join("/");
+  const socket = new WebSocket(CONFIG.wsUrl + streams);
+
+  socket.onmessage = (event) => {
+    try {
+      const msg = JSON.parse(event.data);
+      const { s: symbol, c: priceStr } = msg.data;
+      const price = parseFloat(priceStr);
+      const st = state[symbol];
+
+      if (!st || isNaN(price)) return;
+
+      const now = Date.now();
+      // تحديث البيانات داخلياً دائماً، لكن تحديث الـ DOM يتم بـ Throttle
+      if (price !== st.lastPrice && (now - st.lastUpdate > 150)) {
+        const colorClass = price > st.lastPrice ? 'up' : 'down';
+        
+        st.el.innerText = "$" + price.toLocaleString(undefined, { minimumFractionDigits: 2 });
+        st.el.classList.add(colorClass);
+        setTimeout(() => st.el.classList.remove('up', 'down'), 350);
+
+        st.history.push(price);
+        if (st.history.length > CONFIG.maxHistory) st.history.shift();
+        drawSparkline(symbol);
+
+        st.lastPrice = price;
+        st.lastUpdate = now;
+        document.getElementById("time").innerText = new Date().toLocaleTimeString();
+      }
+    } catch (e) {}
+  };
+
+  socket.onclose = () => setTimeout(initConnection, 3000);
+  socket.onerror = () => socket.close();
+}
+
+initConnection();
+</script>
+</body>
+</html>
